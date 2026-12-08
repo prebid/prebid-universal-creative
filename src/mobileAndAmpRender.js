@@ -117,12 +117,12 @@ function responseCallback(isMobileApp, hbPb) {
 
     if (bidObject.adm) {
       if (auctionPrice) { // replace ${AUCTION_PRICE} macro with the bidObject.price or hb_pb.
-        bidObject.adm = bidObject.adm.replace('${AUCTION_PRICE}', auctionPrice);
+        bidObject.adm = bidObject.adm.replace(/\$\{AUCTION_PRICE\}/g, auctionPrice);
       } else {
         /*
           From OpenRTB spec 2.5: If the source value is an optional parameter that was not specified, the macro will simply be removed (i.e., replaced with a zero-length string).
          */
-        bidObject.adm = bidObject.adm.replace('${AUCTION_PRICE}', '');
+        bidObject.adm = bidObject.adm.replace(/\$\{AUCTION_PRICE\}/g, '');
       }
       ad += (isMobileApp) ? constructMarkup(bidObject.adm, width, height) : bidObject.adm;
       if (bidObject.nurl) {
