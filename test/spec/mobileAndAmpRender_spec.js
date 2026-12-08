@@ -220,6 +220,59 @@ describe("renderingManager", function () {
         "https://test.prebidcache.wurl"
       );
     });
+
+    describe("AUCTION_PRICE macro substitution", function () {
+      const PREFIX = "<!--Creative 123 served by Prebid.js Header Bidding-->";
+
+      function renderWith(adm, price) {
+        response.adm = adm;
+        if (price !== undefined) {
+          response.price = price;
+        }
+        renderAmpOrMobileAd(ucTagData);
+        requestCallbacks[0](JSON.stringify(response));
+        return writeHtmlSpy.args[0][0];
+      }
+
+      it("should replace a single occurrence", function () {
+        expect(renderWith('<img src="https://tracker.example/imp?p=${AUCTION_PRICE}">', 1.23)).to.equal(
+          PREFIX + '<img src="https://tracker.example/imp?p=1.23">'
+        );
+      });
+
+      it("should replace every occurrence", function () {
+        const adm = '<img src="https://ssp-a.example/imp?p=${AUCTION_PRICE}">' +
+          '<img src="https://ssp-b.example/imp?price=${AUCTION_PRICE}">' +
+          '<script>var p = "${AUCTION_PRICE}";</script>';
+        const html = renderWith(adm, 2.5);
+        expect(html).to.equal(
+          PREFIX + '<img src="https://ssp-a.example/imp?p=2.5">' +
+          '<img src="https://ssp-b.example/imp?price=2.5">' +
+          '<script>var p = "2.5";</script>'
+        );
+        expect(html).to.not.contain("${AUCTION_PRICE}");
+      });
+
+      it("should leave markup without the macro unchanged", function () {
+        expect(renderWith('<div>no macros here</div>', 3)).to.equal(
+          PREFIX + '<div>no macros here</div>'
+        );
+      });
+
+      it("should remove every occurrence when no auction price is available", function () {
+        const html = renderWith('<img src="https://a.example/?p=${AUCTION_PRICE}"><img src="https://b.example/?p=${AUCTION_PRICE}">');
+        expect(html).to.equal(
+          PREFIX + '<img src="https://a.example/?p="><img src="https://b.example/?p=">'
+        );
+      });
+
+      it("should preserve unrelated macros", function () {
+        const adm = '<img src="https://a.example/?p=${AUCTION_PRICE}&id=${AUCTION_ID}&cur=${AUCTION_CURRENCY}&p2=${AUCTION_PRICE}">';
+        expect(renderWith(adm, 4.2)).to.equal(
+          PREFIX + '<img src="https://a.example/?p=4.2&id=${AUCTION_ID}&cur=${AUCTION_CURRENCY}&p2=4.2">'
+        );
+      });
+    });
   });
 });
 
