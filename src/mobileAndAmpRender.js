@@ -5,6 +5,7 @@ import { writeAdHtml } from './postscribeRender';
 
 const DEFAULT_CACHE_HOST = 'prebid.adnxs.com';
 const DEFAULT_CACHE_PATH = '/pbc/v1/cache';
+const AUCTION_PRICE_MACRO = /\$\{AUCTION_PRICE\}|%24%7[Bb]AUCTION_PRICE%7[Dd]/g;
 
 /**
  * Render mobile or amp ad
@@ -115,15 +116,12 @@ function responseCallback(isMobileApp, hbPb) {
       triggerPixel(decodeURIComponent(bidObject.wurl));
     }
 
+    // replace ${AUCTION_PRICE} macros with the bidObject.price or hb_pb.
+    bidObject.adm = replaceAuctionPrice(bidObject.adm, auctionPrice);
+    bidObject.nurl = replaceAuctionPrice(bidObject.nurl, auctionPrice);
+    bidObject.burl = replaceAuctionPrice(bidObject.burl, auctionPrice);
+
     if (bidObject.adm) {
-      if (auctionPrice) { // replace ${AUCTION_PRICE} macro with the bidObject.price or hb_pb.
-        bidObject.adm = bidObject.adm.replace(/\$\{AUCTION_PRICE\}/g, auctionPrice);
-      } else {
-        /*
-          From OpenRTB spec 2.5: If the source value is an optional parameter that was not specified, the macro will simply be removed (i.e., replaced with a zero-length string).
-         */
-        bidObject.adm = bidObject.adm.replace(/\$\{AUCTION_PRICE\}/g, '');
-      }
       ad += (isMobileApp) ? constructMarkup(bidObject.adm, width, height) : bidObject.adm;
       if (bidObject.nurl) {
         ad += createTrackPixelHtml(decodeURIComponent(bidObject.nurl));
@@ -160,6 +158,21 @@ function responseCallback(isMobileApp, hbPb) {
     }
   }
 };
+
+/**
+ * Replace every ${AUCTION_PRICE} macro, literal or URL-encoded (%24%7BAUCTION_PRICE%7D), with the auction price.
+ * From OpenRTB spec 2.5: If the source value is an optional parameter that was not specified, the macro will simply be removed (i.e., replaced with a zero-length string).
+ * @param {string} str ad markup or URL
+ * @param {string|number} auctionPrice price of the winning bid
+ * @returns {string} str with the macros replaced
+ */
+function replaceAuctionPrice(str, auctionPrice) {
+  if (typeof str !== 'string') {
+    return str;
+  }
+  const replacement = auctionPrice ? String(auctionPrice) : '';
+  return str.replace(AUCTION_PRICE_MACRO, () => replacement);
+}
 
 /**
  * Parse response
