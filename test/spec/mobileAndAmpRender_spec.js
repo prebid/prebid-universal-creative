@@ -276,6 +276,115 @@ describe("renderingManager", function () {
   });
 });
 
+describe("AUCTION_PRICE macro in nurl and burl", function () {
+  let sandbox;
+  let writeHtmlSpy;
+  let triggerPixelStub;
+  let loadScriptStub;
+  let writeAdUrlStub;
+  let requestCallbacks;
+  let ucTagData;
+
+  beforeEach(function () {
+    sandbox = sinon.createSandbox();
+    requestCallbacks = [];
+    writeHtmlSpy = sandbox.stub(postscribeRender, "writeAdHtml");
+    sandbox.stub(utils, "sendRequest").callsFake((url, callback) => {
+      requestCallbacks.push(callback);
+    });
+    triggerPixelStub = sandbox.stub(utils, "triggerPixel");
+    // calls the error callback, as when mraid.js is unavailable
+    loadScriptStub = sandbox.stub(utils, "loadScript").callsFake((win, src, onLoad, onError) => {
+      if (onError) {
+        onError();
+      }
+      return document.createElement("script");
+    });
+    writeAdUrlStub = sandbox.stub(utils, "writeAdUrl");
+    ucTagData = {
+      cacheHost: "example.com",
+      cachePath: "/path",
+      uuid: "123",
+      size: "300x250",
+    };
+  });
+
+  afterEach(function () {
+    sandbox.restore();
+  });
+
+  function render(bid, env) {
+    if (env) {
+      ucTagData.env = env;
+    }
+    renderAmpOrMobileAd(ucTagData);
+    requestCallbacks[0](JSON.stringify(Object.assign({ width: 300, height: 250, crid: 123 }, bid)));
+  }
+
+  describe("with adm", function () {
+    it("should replace the macro in the nurl tracking pixel", function () {
+      render({ adm: "ad", nurl: "https://ssp.example/win?p=${AUCTION_PRICE}", price: 1.5 });
+      expect(writeHtmlSpy.args[0][0]).to.contain('<img src="https://ssp.example/win?p=1.5">');
+    });
+
+    it("should replace a URL-encoded macro in the nurl tracking pixel", function () {
+      render({ adm: "ad", nurl: "https://ssp.example/win?p=%24%7BAUCTION_PRICE%7D", price: 1.5 });
+      expect(writeHtmlSpy.args[0][0]).to.contain('<img src="https://ssp.example/win?p=1.5">');
+    });
+
+    it("should replace the macro in burl on AMP", function () {
+      render({ adm: "ad", burl: "https://ssp.example/bill?p=${AUCTION_PRICE}", price: 2 });
+      sinon.assert.calledWith(triggerPixelStub, "https://ssp.example/bill?p=2");
+    });
+
+    it("should replace the macro in burl on mobile", function () {
+      render({ adm: "ad", burl: "https://ssp.example/bill?p=${AUCTION_PRICE}", price: 2 }, "mobile-app");
+      sinon.assert.calledWith(triggerPixelStub, "https://ssp.example/bill?p=2");
+    });
+
+    it("should replace every occurrence, literal and URL-encoded", function () {
+      ucTagData.hbPb = "3.00";
+      render({
+        adm: "ad",
+        burl: "https://ssp.example/bill?p=${AUCTION_PRICE}&r=https%3A%2F%2Fdsp.example%2F%3Fp%3D%24%7bAUCTION_PRICE%7d&q=${AUCTION_PRICE}"
+      });
+      sinon.assert.calledWith(triggerPixelStub, "https://ssp.example/bill?p=3.00&r=https%3A%2F%2Fdsp.example%2F%3Fp%3D3.00&q=3.00");
+    });
+
+    it("should remove the macro when no auction price is available", function () {
+      render({
+        adm: "ad",
+        nurl: "https://ssp.example/win?p=${AUCTION_PRICE}&q=${AUCTION_PRICE}",
+        burl: "https://ssp.example/bill?p=${AUCTION_PRICE}"
+      });
+      expect(writeHtmlSpy.args[0][0]).to.contain('<img src="https://ssp.example/win?p=&q=">');
+      sinon.assert.calledWith(triggerPixelStub, "https://ssp.example/bill?p=");
+    });
+
+    it("should leave other macros unchanged", function () {
+      render({ adm: "ad", burl: "https://ssp.example/bill?p=${AUCTION_PRICE}&id=${AUCTION_ID}", price: 2 });
+      sinon.assert.calledWith(triggerPixelStub, "https://ssp.example/bill?p=2&id=${AUCTION_ID}");
+    });
+  });
+
+  describe("without adm", function () {
+    it("should replace the macro in the nurl script src on mobile", function () {
+      render({ nurl: "https://ssp.example/ad?p=${AUCTION_PRICE}&q=${AUCTION_PRICE}", price: 4.2 }, "mobile-app");
+      sinon.assert.calledWith(loadScriptStub, window, "https://ssp.example/ad?p=4.2&q=4.2");
+    });
+
+    it("should replace the macro in the nurl ad URL on AMP", function () {
+      render({ nurl: "https://ssp.example/ad?p=%24%7BAUCTION_PRICE%7D&q=${AUCTION_PRICE}", price: 4.2 });
+      sinon.assert.calledWith(writeAdUrlStub, "https://ssp.example/ad?p=4.2&q=4.2", 300, 250);
+    });
+
+    it("should remove the macro from the nurl ad URL when no auction price is available", function () {
+      render({ nurl: "https://ssp.example/ad?p=${AUCTION_PRICE}" });
+      sinon.assert.calledWith(writeAdUrlStub, "https://ssp.example/ad?p=", 300, 250);
+    });
+  });
+});
+
 describe('writeAdHtml', () => {
 
   afterEach(() => {
