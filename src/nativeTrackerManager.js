@@ -1,7 +1,7 @@
 /*
  * Script to handle firing impression and click trackers from native teamplates
  */
-import { triggerPixel, transformAuctionTargetingData } from './utils';
+import { loadScript, triggerPixel, transformAuctionTargetingData } from './utils';
 import { newNativeAssetManager } from './nativeAssetManager';
 import {prebidMessenger} from './messaging.js';
 
@@ -72,10 +72,11 @@ export function newNativeTrackerManager(win) {
   let startTrackers = function (dataObject) {
     const targetingData = transformAuctionTargetingData(dataObject);
     sendMessage = prebidMessenger(targetingData.pubUrl, win);
-    const nativeAssetManager = newNativeAssetManager(window, targetingData.pubUrl);
 
     if (targetingData && targetingData.env === 'mobile-app') {
-      let cb = function({clickTrackers, impTrackers, eventtrackers} = {}) {
+      const nativeAssetManager = newNativeAssetManager(window, targetingData);
+
+      let cb = function({clickTrackers, impTrackers, jsTracker, eventtrackers} = {}) {
         function loadMobileClickTrackers(clickTrackers) {
           (clickTrackers || []).forEach(triggerPixel);
         }
@@ -85,19 +86,29 @@ export function newNativeTrackerManager(win) {
         (impTrackers || []).forEach(triggerPixel);
 
         // fire impression IMG trackers
-        eventtrackers
+        (eventtrackers || [])
           .filter(tracker => tracker.event === 1 && tracker.method === 1)
           .map(tracker => tracker.url)
           .forEach(triggerPixel);
 
         // fire impression JS trackers
-        eventtrackers
+        (eventtrackers || [])
           .filter(tracker => tracker.event === 1 && tracker.method === 2)
           .map(tracker => tracker.url)
-          .forEach(trackerUrl => loadScript(document, trackerUrl));
+          .forEach(trackerUrl => loadScript(win, trackerUrl));
+
+        // `jstracker` is HTML that already contains the <script> tags. They would not
+        // run if set through innerHTML, but they do run from a contextual fragment.
+        if (jsTracker) {
+          win.document.body.appendChild(win.document.createRange().createContextualFragment(jsTracker));
+        }
       }
       nativeAssetManager.loadMobileAssets(targetingData, cb);
     } else {
+      // TODO: this should pass `targetingData` as well; without it, asset requests fail with 'Missing pubUrl'.
+      // Doing only that would fire impression and click trackers twice: here, and in the asset manager.
+      const nativeAssetManager = newNativeAssetManager(window, targetingData.pubUrl);
+
       let adElements = findAdElements(AD_ANCHOR_CLASS_NAME);
 
       nativeAssetManager.loadAssets(

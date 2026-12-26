@@ -148,6 +148,7 @@ export function newNativeAssetManager(win, nativeTag, mkMessenger = prebidMessen
       assets,
       clicktrackers,
       'imptrackers' : adMarkup.imptrackers,
+      'jstracker': adMarkup.jstracker,
       'eventtrackers': adMarkup.eventtrackers
     }
   }
@@ -166,6 +167,7 @@ export function newNativeAssetManager(win, nativeTag, mkMessenger = prebidMessen
           callback && callback({
             clickTrackers: data.clicktrackers,
             impTrackers: data.imptrackers,
+            jsTracker: data.jstracker,
             eventtrackers: data.eventtrackers
           });
         } else {
