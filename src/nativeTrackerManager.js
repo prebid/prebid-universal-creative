@@ -8,6 +8,8 @@ import { makeIframe } from './domHelper';
 
 const AD_ANCHOR_CLASS_NAME = 'pb-click';
 const AD_DATA_ADID_ATTRIBUTE = 'pbAdId';
+// https://mimesniff.spec.whatwg.org/#javascript-mime-type
+const JS_MIME_TYPE = /^((application|text)\/(x-)?(java|ecma)script|text\/(javascript1\.[0-5]|jscript|livescript))$/i;
 
 export function newNativeTrackerManager(win) {
   let sendMessage;
@@ -78,42 +80,73 @@ export function newNativeTrackerManager(win) {
   }
 
   /**
-   * Runs JS impression trackers. An external script runs once, even if the bid repeats it.
+   * Runs JS impression trackers. If a script is in both parameters, only the one in `markup` runs,
+   * because other scripts there may need it.
    * @param {string[]} urls script URLs from `eventtrackers`
    * @param {string} markup HTML from `jstracker`, already wrapped in <script> tags
    */
   function runJsTrackers(urls, markup) {
-    const seen = [];
-
-    function isNew(url) {
-      const script = win.document.createElement('script');
-      script.src = url; // resolves the URL, does not load it
-      if (seen.includes(script.src)) return false;
-      seen.push(script.src);
-      return true;
-    }
-
-    urls.filter(isNew).forEach(url => loadScript(win, url));
-
+    let seen = [];
     if (typeof markup === 'string' && markup.trim()) {
-      const doc = new DOMParser().parseFromString(markup, 'text/html');
-      const repeated = Array.from(doc.querySelectorAll('script[src]'))
-        .filter(script => !isNew(script.getAttribute('src')));
-      repeated.forEach(script => script.remove());
-      writeHtmlIntoIframe(repeated.length ? doc.documentElement.outerHTML : markup);
+      try {
+        seen = writeHtmlIntoIframe(markup);
+      } catch (e) {
+        // the iframe is not accessible if the ad is in a sandboxed iframe without `allow-same-origin`
+        console.warn('Unable to run jstracker', e);
+      }
     }
+
+    urls.forEach(url => {
+      const resolvedUrl = resolveUrl(url, win.document.baseURI);
+      if (!seen.includes(resolvedUrl)) {
+        seen.push(resolvedUrl);
+        loadScript(win, url);
+      }
+    });
   }
 
   // Prebid.js does the same with `jstracker`. In the document of the ad, `document.write`
   // would erase the ad, and other markup or styles could hide it.
+  // Returns the URLs of the external scripts that the iframe runs.
   function writeHtmlIntoIframe(html) {
     const iframe = makeIframe(win.document, { width: 0, height: 0 });
     iframe.style.display = 'none';
     win.document.body.appendChild(iframe);
     const doc = iframe.contentWindow.document;
     doc.open();
+    const scriptUrls = getScriptUrls(html, doc.baseURI);
     doc.write(html);
     doc.close();
+    return scriptUrls;
+  }
+
+  function getScriptUrls(html, documentUrl) {
+    // The parser would look for elements in <noscript>, because it doesn't run scripts. <noembed> is always text.
+    const doc = new DOMParser().parseFromString(html.replace(/(<\/?)noscript\b/gi, '$1noembed'), 'text/html');
+    const urls = [];
+    let baseUrl;
+    doc.querySelectorAll('base[href], script[src]').forEach(element => {
+      if (element.matches('script')) {
+        if (isExecutable(element)) urls.push(resolveUrl(element.getAttribute('src'), baseUrl || documentUrl));
+      } else if (!baseUrl) { // only the first <base> counts, and only for the scripts after it
+        baseUrl = resolveUrl(element.getAttribute('href'), documentUrl);
+      }
+    });
+    return urls;
+  }
+
+  function isExecutable(script) {
+    const type = script.type.trim();
+    // browsers that support modules skip `nomodule` scripts; in the others, `noModule` is undefined
+    return type === 'module' ? script.noModule !== undefined : (!type || JS_MIME_TYPE.test(type)) && !script.noModule;
+  }
+
+  function resolveUrl(url, baseUrl) {
+    try {
+      return new URL(url, baseUrl).href;
+    } catch (e) {
+      return url;
+    }
   }
 
   // START OF MAIN CODE

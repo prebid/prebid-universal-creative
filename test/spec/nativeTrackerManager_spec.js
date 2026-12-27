@@ -3,6 +3,7 @@ import { expect } from 'chai';
 import { mocks } from 'test/helpers/mocks';
 import { merge } from 'lodash';
 import * as utils from 'src/utils';
+import * as domHelper from 'src/domHelper';
 
 const renderingMocks = {
   getWindowObject: function() {
@@ -112,8 +113,10 @@ describe('nativeTrackerManager', function () {
 
     // JS trackers are real scripts, so that the tests can tell how many times the browser executes them.
     // They may run in the ad's window or in an iframe.
+    const TRACKER = `(window.${TRACKER_CALLBACK}||parent.${TRACKER_CALLBACK})`;
+
     function trackerCode(name) {
-      return `(window.${TRACKER_CALLBACK}||parent.${TRACKER_CALLBACK})('${name}')`;
+      return `${TRACKER}('${name}')`;
     }
 
     function jsTrackerUrl(name) {
@@ -279,22 +282,45 @@ describe('nativeTrackerManager', function () {
     describe('when the same script is in the bid more than once', function () {
       it('should run it once if it is in both eventtrackers and jstracker', function () {
         startTrackers({
-          eventtrackers: [jsEventTracker(jsTrackerUrl('same'))],
+          eventtrackers: [jsEventTracker(jsTrackerUrl('same')), jsEventTracker(jsTrackerUrl('event-js'))],
           jstracker: scriptTag(jsTrackerUrl('same')) +
             scriptTag(jsTrackerUrl('other')) +
             `<script>${trackerCode('inline')}</script>`
         });
 
-        return expectScripts('same', 'other', 'inline').then(expectAdToWork);
+        return expectScripts('same', 'event-js', 'other', 'inline').then(expectAdToWork);
       });
 
-      it('should run it once if it is repeated in one field', function () {
+      it('should run it in jstracker, where other scripts may need it', function () {
+        const library = `data:text/javascript,window.vendor={record:function(name){${TRACKER}(name)}};${trackerCode('library')}`;
         startTrackers({
-          eventtrackers: [jsEventTracker(jsTrackerUrl('event-js')), jsEventTracker(jsTrackerUrl('event-js'))],
-          jstracker: scriptTag(jsTrackerUrl('jstracker')).repeat(2)
+          eventtrackers: [jsEventTracker(library)],
+          jstracker: scriptTag(library) + `<script>vendor.record('recorded')</script>`
+        });
+        const errors = [];
+        document.querySelector('iframe').contentWindow.addEventListener('error', ({ message }) => errors.push(message));
+
+        return expectScripts('library', 'recorded').then(() => {
+          expect(errors).to.eql([]);
+          expectAdToWork();
+        });
+      });
+
+      it('should run it once if it is repeated in eventtrackers', function () {
+        startTrackers({
+          eventtrackers: [jsEventTracker(jsTrackerUrl('event-js')), jsEventTracker(jsTrackerUrl('event-js'))]
         });
 
-        return expectScripts('event-js', 'jstracker');
+        return expectScripts('event-js');
+      });
+
+      it('should not change jstracker if it is repeated there', function () {
+        startTrackers({
+          eventtrackers: [jsEventTracker(jsTrackerUrl('same'))],
+          jstracker: scriptTag(jsTrackerUrl('same')).repeat(2)
+        });
+
+        return expectScripts('same', 'same');
       });
 
       it('should compare the URLs that the browser would load', function () {
@@ -315,6 +341,74 @@ describe('nativeTrackerManager', function () {
         });
 
         return expectScripts('query', 'query', 'query');
+      });
+
+      describe('and jstracker contains a <base>', function () {
+        let baseUrl;
+
+        beforeEach(function () {
+          // a base that needs no server; the only relative URLs that it can resolve are fragments
+          baseUrl = URL.createObjectURL(new Blob([trackerCode('same')], { type: 'text/javascript' }));
+        });
+
+        afterEach(function () {
+          URL.revokeObjectURL(baseUrl);
+        });
+
+        it('should resolve the scripts after it', function () {
+          startTrackers({
+            eventtrackers: [jsEventTracker(baseUrl + '#tracker')],
+            jstracker: `<base target="_top"><base href="${baseUrl}"><base href="https://example.com">` + scriptTag('#tracker')
+          });
+
+          return expectScripts('same');
+        });
+
+        it('should not resolve the scripts before it', function () {
+          startTrackers({
+            eventtrackers: [jsEventTracker(baseUrl + '#tracker')],
+            jstracker: scriptTag('#tracker') + `<base href="${baseUrl}">`
+          });
+
+          return expectScripts('same');
+        });
+      });
+
+      it('should run it if a script that is not executable has the same URL', function () {
+        const url = jsTrackerUrl('same');
+        startTrackers({
+          jstracker: `<script type="application/json" src="${url}"></script>` + scriptTag(url)
+        });
+
+        return expectScripts('same');
+      });
+
+      Object.entries({
+        'has another type': url => `<script type="application/json" src="${url}"></script>`,
+        'is for browsers without modules': url => `<script nomodule src="${url}"></script>`,
+        'is in a <template>': url => `<template>${scriptTag(url)}</template>`,
+        'is in a <noscript>': url => `<noscript>${scriptTag(url)}</noscript>`,
+        'is in a comment': url => `<!-- ${scriptTag(url)} -->`
+      }).forEach(([t, getMarkup]) => {
+        it(`should run the one from eventtrackers if the one in jstracker ${t}`, function () {
+          startTrackers({
+            eventtrackers: [jsEventTracker(jsTrackerUrl('same'))],
+            jstracker: getMarkup(jsTrackerUrl('same')) + `<script>${trackerCode('inline')}</script>`
+          });
+
+          return expectScripts('same', 'inline');
+        });
+      });
+
+      ['', 'text/javascript', ' Application/X-JavaScript ', 'module'].forEach((type) => {
+        it(`should run it once if its type in jstracker is '${type}'`, function () {
+          startTrackers({
+            eventtrackers: [jsEventTracker(jsTrackerUrl('same'))],
+            jstracker: `<script type="${type}" src="${jsTrackerUrl('same')}"></script>`
+          });
+
+          return expectScripts('same');
+        });
       });
     });
 
@@ -340,6 +434,22 @@ describe('nativeTrackerManager', function () {
       });
 
       return expectScripts('jstracker').then(expectAdToWork);
+    });
+
+    it('should run all JS eventtrackers when the iframe for jstracker is not accessible', function () {
+      // as when the ad is in a sandboxed iframe without allow-same-origin
+      const makeIframe = domHelper.makeIframe;
+      sandbox.stub(domHelper, 'makeIframe').callsFake((...args) => {
+        const iframe = makeIframe(...args);
+        iframe.setAttribute('sandbox', 'allow-scripts');
+        return iframe;
+      });
+      startTrackers({
+        eventtrackers: [jsEventTracker(jsTrackerUrl('same')), jsEventTracker(jsTrackerUrl('event-js'))],
+        jstracker: scriptTag(jsTrackerUrl('same'))
+      });
+
+      return expectScripts('same', 'event-js').then(expectAdToWork);
     });
 
     it('should let scripts from jstracker reach the ad', function () {
