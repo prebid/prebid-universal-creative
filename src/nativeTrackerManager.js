@@ -4,6 +4,7 @@
 import { loadScript, triggerPixel, transformAuctionTargetingData } from './utils';
 import { newNativeAssetManager } from './nativeAssetManager';
 import {prebidMessenger} from './messaging.js';
+import { makeIframe } from './domHelper';
 
 const AD_ANCHOR_CLASS_NAME = 'pb-click';
 const AD_DATA_ADID_ATTRIBUTE = 'pbAdId';
@@ -68,6 +69,53 @@ export function newNativeTrackerManager(win) {
     }
   }
 
+  // method: 1 = image, 2 = JS
+  function getImpressionTrackerUrls(eventtrackers, method) {
+    return (Array.isArray(eventtrackers) ? eventtrackers : [])
+      .filter(tracker => tracker && tracker.event === 1 && tracker.method === method)
+      .map(tracker => tracker.url)
+      .filter(url => typeof url === 'string' && url.trim());
+  }
+
+  /**
+   * Runs JS impression trackers. An external script runs once, even if the bid repeats it.
+   * @param {string[]} urls script URLs from `eventtrackers`
+   * @param {string} markup HTML from `jstracker`, already wrapped in <script> tags
+   */
+  function runJsTrackers(urls, markup) {
+    const seen = [];
+
+    function isNew(url) {
+      const script = win.document.createElement('script');
+      script.src = url; // resolves the URL, does not load it
+      if (seen.includes(script.src)) return false;
+      seen.push(script.src);
+      return true;
+    }
+
+    urls.filter(isNew).forEach(url => loadScript(win, url));
+
+    if (typeof markup === 'string' && markup.trim()) {
+      const doc = new DOMParser().parseFromString(markup, 'text/html');
+      const repeated = Array.from(doc.querySelectorAll('script[src]'))
+        .filter(script => !isNew(script.getAttribute('src')));
+      repeated.forEach(script => script.remove());
+      writeHtmlIntoIframe(repeated.length ? doc.documentElement.outerHTML : markup);
+    }
+  }
+
+  // Prebid.js does the same with `jstracker`. In the document of the ad, `document.write`
+  // would erase the ad, and other markup or styles could hide it.
+  function writeHtmlIntoIframe(html) {
+    const iframe = makeIframe(win.document, { width: 0, height: 0 });
+    iframe.style.display = 'none';
+    win.document.body.appendChild(iframe);
+    const doc = iframe.contentWindow.document;
+    doc.open();
+    doc.write(html);
+    doc.close();
+  }
+
   // START OF MAIN CODE
   let startTrackers = function (dataObject) {
     const targetingData = transformAuctionTargetingData(dataObject);
@@ -85,23 +133,8 @@ export function newNativeTrackerManager(win) {
 
         (impTrackers || []).forEach(triggerPixel);
 
-        // fire impression IMG trackers
-        (eventtrackers || [])
-          .filter(tracker => tracker.event === 1 && tracker.method === 1)
-          .map(tracker => tracker.url)
-          .forEach(triggerPixel);
-
-        // fire impression JS trackers
-        (eventtrackers || [])
-          .filter(tracker => tracker.event === 1 && tracker.method === 2)
-          .map(tracker => tracker.url)
-          .forEach(trackerUrl => loadScript(win, trackerUrl));
-
-        // `jstracker` is HTML that already contains the <script> tags. They would not
-        // run if set through innerHTML, but they do run from a contextual fragment.
-        if (jsTracker) {
-          win.document.body.appendChild(win.document.createRange().createContextualFragment(jsTracker));
-        }
+        getImpressionTrackerUrls(eventtrackers, 1).forEach(triggerPixel);
+        runJsTrackers(getImpressionTrackerUrls(eventtrackers, 2), jsTracker);
       }
       nativeAssetManager.loadMobileAssets(targetingData, cb);
     } else {

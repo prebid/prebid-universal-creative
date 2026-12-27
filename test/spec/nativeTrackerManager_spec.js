@@ -110,9 +110,22 @@ describe('nativeTrackerManager', function () {
     const TRACKER_CALLBACK = 'nativeTrackerManagerSpecCallback';
     let sandbox, originalBody, originalNativeData, scriptsRun, tagData;
 
-    // JS trackers are real scripts, so that the tests can tell if the browser executes them
+    // JS trackers are real scripts, so that the tests can tell how many times the browser executes them.
+    // They may run in the ad's window or in an iframe.
+    function trackerCode(name) {
+      return `(window.${TRACKER_CALLBACK}||parent.${TRACKER_CALLBACK})('${name}')`;
+    }
+
     function jsTrackerUrl(name) {
-      return `data:text/javascript,window.${TRACKER_CALLBACK}('${name}')`;
+      return `data:text/javascript,${trackerCode(name)}`;
+    }
+
+    function scriptTag(url) {
+      return `<script src="${url}"></script>`;
+    }
+
+    function jsEventTracker(url) {
+      return { event: 1, method: 2, url };
     }
 
     function startTrackers(markup) {
@@ -120,7 +133,7 @@ describe('nativeTrackerManager', function () {
         callback(JSON.stringify({
           adm: JSON.stringify({
             assets: [{ id: 1, title: { text: 'Ad title' } }],
-            link: { url: 'https://example.com/landing' },
+            link: { url: 'https://example.com/landing', clicktrackers: ['https://tracker.com/click'] },
             ...markup
           })
         }));
@@ -128,19 +141,31 @@ describe('nativeTrackerManager', function () {
       newNativeTrackerManager(window).startTrackers(tagData);
     }
 
-    function waitForScripts(...names) {
-      return new Promise((resolve, reject) => {
+    // resolves if exactly these scripts run, each as many times as it's listed
+    function expectScripts(...names) {
+      return new Promise((resolve) => {
         const start = Date.now();
         (function check() {
-          if (names.every(name => scriptsRun.includes(name))) {
-            resolve();
-          } else if (Date.now() - start > 1500) {
-            reject(new Error(`Expected scripts to run: ${names}; got: ${scriptsRun}`));
+          if (scriptsRun.length >= names.length || Date.now() - start > 1000) {
+            setTimeout(resolve, 100); // leave time for unexpected ones
           } else {
             setTimeout(check, 10);
           }
         })();
-      });
+      }).then(() => expect(scriptsRun.slice().sort()).to.eql(names.slice().sort()));
+    }
+
+    function expectAdToWork() {
+      const link = document.querySelector('.pb-click');
+      expect(link.textContent).to.equal('Ad title');
+      expect(link.getAttribute('href')).to.equal('https://example.com/landing');
+      const { left, top, width, height } = link.getBoundingClientRect();
+      expect(document.elementFromPoint(left + width / 2, top + height / 2)).to.equal(link);
+      expect(document.body.innerText.trim()).to.equal('Ad title'); // nothing else is visible
+
+      utils.triggerPixel.resetHistory();
+      link.dispatchEvent(new Event('pointerdown'));
+      expect(pixelsFired()).to.eql(['https://tracker.com/click']);
     }
 
     function pixelsFired() {
@@ -176,40 +201,156 @@ describe('nativeTrackerManager', function () {
       startTrackers({
         eventtrackers: [
           { event: 1, method: 1, url: 'https://tracker.com/event-img' },
-          { event: 1, method: 2, url: jsTrackerUrl('event-js') },
-          { event: 2, method: 1, url: 'https://tracker.com/viewable-img' }
+          jsEventTracker(jsTrackerUrl('event-js')),
+          { event: 2, method: 1, url: 'https://tracker.com/viewable-img' },
+          { event: 2, method: 2, url: jsTrackerUrl('viewable-js') }
         ]
       });
 
       expect(pixelsFired()).to.eql(['https://tracker.com/event-img']);
-      return waitForScripts('event-js');
+      return expectScripts('event-js').then(expectAdToWork);
     });
 
-    it('should run jstracker', function () {
+    it('should run external and inline scripts from jstracker', function () {
       startTrackers({
         eventtrackers: [{ event: 1, method: 1, url: 'https://tracker.com/event-img' }],
-        jstracker: `<script async="true" src="${jsTrackerUrl('jstracker')}"></script>` +
-          `<script>window.${TRACKER_CALLBACK}('inline')</script>`
+        jstracker: `<script async="true" src="${jsTrackerUrl('async')}"></script>` +
+          scriptTag(jsTrackerUrl('external')) +
+          `<script>${trackerCode('inline')}</script>`
       });
 
       expect(pixelsFired()).to.eql(['https://tracker.com/event-img']);
-      return waitForScripts('jstracker', 'inline');
+      return expectScripts('async', 'external', 'inline').then(expectAdToWork);
+    });
+
+    it('should run inline scripts from jstracker after the external scripts before them', function () {
+      startTrackers({
+        jstracker: scriptTag(`data:text/javascript,window.trackerLib='lib'`) +
+          `<script>${trackerCode("'+window.trackerLib+'")}</script>`
+      });
+
+      return expectScripts('lib');
     });
 
     Object.entries({
       'missing': {},
-      'null': { eventtrackers: null }
+      'null': { eventtrackers: null },
+      'not an array': { eventtrackers: {} }
     }).forEach(([t, eventtrackers]) => {
       it(`should fire imptrackers and jstracker when eventtrackers is ${t}`, function () {
         startTrackers({
           imptrackers: ['https://tracker.com/imp'],
-          jstracker: `<script src="${jsTrackerUrl('jstracker')}"></script>`,
+          jstracker: scriptTag(jsTrackerUrl('jstracker')),
           ...eventtrackers
         });
 
         expect(pixelsFired()).to.eql(['https://tracker.com/imp']);
-        return waitForScripts('jstracker');
+        return expectScripts('jstracker').then(expectAdToWork);
       });
+    });
+
+    it('should skip eventtrackers that are null or have no usable URL', function () {
+      const loadScript = sandbox.spy(utils, 'loadScript');
+      const unusable = [undefined, null, '', ' ', 5, {}];
+      startTrackers({
+        eventtrackers: [
+          null,
+          ...unusable.map(url => ({ event: 1, method: 1, url })),
+          ...unusable.map(jsEventTracker),
+          { event: 1, method: 1, url: 'https://tracker.com/event-img' },
+          jsEventTracker(jsTrackerUrl('event-js'))
+        ],
+        jstracker: scriptTag(jsTrackerUrl('jstracker'))
+      });
+
+      expect(pixelsFired()).to.eql(['https://tracker.com/event-img']);
+      expect(loadScript.args.map(([, url]) => url)).to.eql([jsTrackerUrl('event-js')]);
+      return expectScripts('event-js', 'jstracker').then(expectAdToWork);
+    });
+
+    [null, '', 5, {}].forEach((jstracker) => {
+      it(`should ignore jstracker when it is ${JSON.stringify(jstracker)}`, function () {
+        startTrackers({ jstracker, eventtrackers: [jsEventTracker(jsTrackerUrl('event-js'))] });
+
+        return expectScripts('event-js').then(expectAdToWork);
+      });
+    });
+
+    describe('when the same script is in the bid more than once', function () {
+      it('should run it once if it is in both eventtrackers and jstracker', function () {
+        startTrackers({
+          eventtrackers: [jsEventTracker(jsTrackerUrl('same'))],
+          jstracker: scriptTag(jsTrackerUrl('same')) +
+            scriptTag(jsTrackerUrl('other')) +
+            `<script>${trackerCode('inline')}</script>`
+        });
+
+        return expectScripts('same', 'other', 'inline').then(expectAdToWork);
+      });
+
+      it('should run it once if it is repeated in one field', function () {
+        startTrackers({
+          eventtrackers: [jsEventTracker(jsTrackerUrl('event-js')), jsEventTracker(jsTrackerUrl('event-js'))],
+          jstracker: scriptTag(jsTrackerUrl('jstracker')).repeat(2)
+        });
+
+        return expectScripts('event-js', 'jstracker');
+      });
+
+      it('should compare the URLs that the browser would load', function () {
+        const url = jsTrackerUrl('same') + '//?a=1&b=2';
+        startTrackers({
+          eventtrackers: [jsEventTracker(url)],
+          jstracker: `<script src=" ${url.replace('data:', 'DATA:').replace('&', '&amp;')} "></script>`
+        });
+
+        return expectScripts('same');
+      });
+
+      it('should run both if the URLs are different', function () {
+        const url = jsTrackerUrl('query') + '//?id=';
+        startTrackers({
+          eventtrackers: [jsEventTracker(url + 1), jsEventTracker(url + 2)],
+          jstracker: scriptTag(url + 3)
+        });
+
+        return expectScripts('query', 'query', 'query');
+      });
+    });
+
+    it('should not let jstracker write to the document of the ad', function () {
+      // stubbed, because the real one would erase the test page
+      sandbox.stub(document, 'write');
+      startTrackers({
+        jstracker: `<script>document.write('<script>${trackerCode('written').replace(/'/g, '"')}</' + 'script>')</script>` +
+          `<script>setTimeout(function () { document.write('late'); ${trackerCode('late')} })</script>`
+      });
+
+      return expectScripts('written', 'late').then(() => {
+        sinon.assert.notCalled(document.write);
+        expectAdToWork();
+      });
+    });
+
+    it('should not let markup and styles from jstracker hide the ad', function () {
+      startTrackers({
+        jstracker: `<style>.pb-click { display: none !important }</style>` +
+          `<div style="position: fixed; top: 0; left: 0; width: 100%; height: 100%; z-index: 99">overlay</div>` +
+          scriptTag(jsTrackerUrl('jstracker'))
+      });
+
+      return expectScripts('jstracker').then(expectAdToWork);
+    });
+
+    it('should let scripts from jstracker reach the ad', function () {
+      startTrackers({
+        jstracker: `<script>
+          var ad = document.querySelector('.pb-click') || parent.document.querySelector('.pb-click');
+          ${trackerCode("'+ad.textContent+'")}
+        </script>`
+      });
+
+      return expectScripts('Ad title');
     });
 
     it('should render and fire trackers when pubUrl is missing', function () {
@@ -218,10 +359,8 @@ describe('nativeTrackerManager', function () {
         eventtrackers: [{ event: 1, method: 1, url: 'https://tracker.com/event-img' }]
       });
 
-      const link = document.querySelector('.pb-click');
-      expect(link.textContent).to.equal('Ad title');
-      expect(link.getAttribute('href')).to.equal('https://example.com/landing');
       expect(pixelsFired()).to.eql(['https://tracker.com/event-img']);
+      expectAdToWork();
     });
   });
 });
