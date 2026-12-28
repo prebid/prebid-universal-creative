@@ -80,8 +80,10 @@ export function newNativeTrackerManager(win) {
   }
 
   /**
-   * Runs JS impression trackers. If a script is in both parameters, only the one in `markup` runs,
-   * because other scripts there may need it.
+   * Runs JS impression trackers. A script that is repeated in `urls` runs once. It doesn't run from `urls` at all
+   * if `markup` has a <script> with the same URL that the browser runs, because other scripts there may need that one.
+   * `markup` itself is not changed, so a script that is repeated there runs each time.
+   * Scripts that `markup` adds while it runs, for example with `document.write`, are not compared with `urls`.
    * @param {string[]} urls script URLs from `eventtrackers`
    * @param {string} markup HTML from `jstracker`, already wrapped in <script> tags
    */
@@ -107,7 +109,7 @@ export function newNativeTrackerManager(win) {
 
   // Prebid.js does the same with `jstracker`. In the document of the ad, `document.write`
   // would erase the ad, and other markup or styles could hide it.
-  // Returns the URLs of the external scripts that the iframe runs.
+  // Returns the URLs of the external scripts in `html` that the browser runs, without the ones they add later.
   function writeHtmlIntoIframe(html) {
     const iframe = makeIframe(win.document, { width: 0, height: 0 });
     iframe.style.display = 'none';
@@ -135,10 +137,18 @@ export function newNativeTrackerManager(win) {
     return urls;
   }
 
+  // https://html.spec.whatwg.org/multipage/scripting.html#prepare-the-script-element
   function isExecutable(script) {
-    const type = script.type.trim();
+    const type = script.getAttribute('type');
+    const language = script.getAttribute('language');
+    // unlike the specification, Chrome and WebKit don't ignore whitespace around `module`
     // browsers that support modules skip `nomodule` scripts; in the others, `noModule` is undefined
-    return type === 'module' ? script.noModule !== undefined : (!type || JS_MIME_TYPE.test(type)) && !script.noModule;
+    if (/^module$/i.test(type)) return script.noModule !== undefined;
+    if (script.noModule) return false;
+    // `language` counts only without `type`
+    if (type === null) return !language || JS_MIME_TYPE.test(`text/${language}`);
+    // not trim(), which removes more than ASCII whitespace
+    return !type || JS_MIME_TYPE.test(type.replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, ''));
   }
 
   function resolveUrl(url, baseUrl) {

@@ -400,16 +400,39 @@ describe('nativeTrackerManager', function () {
         });
       });
 
-      ['', 'text/javascript', ' Application/X-JavaScript ', 'module'].forEach((type) => {
-        it(`should run it once if its type in jstracker is '${type}'`, function () {
+      Object.entries({
+        'runs': [
+          'type=""',
+          'type="text/javascript"',
+          'type=" Application/X-JavaScript "',
+          'type="module"',
+          'type="MODULE"',
+          'type="Module"',
+          'language=""',
+          'language="JavaScript"',
+          'type="text/javascript" language="vbscript"',
+          'type="" language="vbscript"'
+        ],
+        'does not run': [
+          'type="  "',
+          'type=" module "',
+          'type="&nbsp;text/javascript"',
+          'type="  " language="JavaScript"',
+          'language="vbscript"',
+          'language=" "',
+          'language="JavaScript "',
+          'language="module"'
+        ]
+      }).forEach(([t, attributes]) => attributes.forEach((attributes) => {
+        it(`should run it once if jstracker has it with ${attributes}, which the browser ${t}`, function () {
           startTrackers({
             eventtrackers: [jsEventTracker(jsTrackerUrl('same'))],
-            jstracker: `<script type="${type}" src="${jsTrackerUrl('same')}"></script>`
+            jstracker: `<script ${attributes} src="${jsTrackerUrl('same')}"></script>`
           });
 
           return expectScripts('same');
         });
-      });
+      }));
     });
 
     it('should not let jstracker write to the document of the ad', function () {
