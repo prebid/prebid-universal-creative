@@ -28,6 +28,16 @@ describe('prebidMessenger',() => {
         })
     });
 
+    ['null', 'about:blank', 'about:srcdoc', 'blob:null/uuid', 'data:text/html,ad'].forEach(url => {
+        it(`rejects ${url} before registering a listener or sending a request`, () => {
+            win.addEventListener = sinon.spy();
+            const send = prebidMessenger(url, win);
+            expect(() => send('test', sinon.spy())).to.throw(/pubUrl/);
+            sinon.assert.notCalled(win.addEventListener);
+            sinon.assert.notCalled(win.parent.postMessage);
+        });
+    });
+
     describe('when publisher URL is available', () => {
         const URL = 'https://www.publisher.com/page.html';
         const ORIGIN = 'https://www.publisher.com'
@@ -48,6 +58,23 @@ describe('prebidMessenger',() => {
         it('should use origin for postMessage', () => {
            sendMessage('test');
            sinon.assert.calledWith(win.parent.postMessage, JSON.stringify('test'), ORIGIN);
+        });
+
+        it('uses the origin embedded in a blob URL for requests and replies', () => {
+            const origin = 'https://publisher.example:8443';
+            const send = prebidMessenger('blob:' + origin + '/uuid', win);
+            const stop = send('test', callback);
+            sinon.assert.calledWith(win.parent.postMessage, JSON.stringify('test'), origin);
+            handler({origin: 'https://publisher.example'});
+            sinon.assert.notCalled(callback);
+            handler({origin});
+            sinon.assert.calledOnce(callback);
+            stop();
+        });
+
+        it('uses the embedded origin for an encoded blob URL without a reply port', () => {
+            prebidMessenger(encodeURIComponent('blob:' + ORIGIN + '/uuid'), win)('test');
+            sinon.assert.calledWith(win.parent.postMessage, JSON.stringify('test'), ORIGIN);
         });
 
         describe('when window has multiple ancestors', () => {
