@@ -1,41 +1,16 @@
 import { transformAuctionTargetingData } from './utils';
-import { canLocatePrebid } from './environment';
+import { findPrebid } from './environment';
 import { insertElement, getEmptyIframe } from './domHelper';
 import {prebidMessenger, renderEventMessage} from './messaging.js';
 import {hasDynamicRenderer, runDynamicRenderer} from './dynamicRenderer.js';
 
 export function renderBannerOrDisplayAd(doc, dataObject) {
-  const targetingData = transformAuctionTargetingData(dataObject);
-
-  if (!canLocatePrebid(window)) {
-    renderCrossDomain(window, targetingData.adId, targetingData.adServerDomain, targetingData.pubUrl);
+  const {adId, adServerDomain, pubUrl} = transformAuctionTargetingData(dataObject);
+  const prebid = findPrebid(window, adId);
+  if (prebid) {
+    prebid.renderAd(doc, adId);
   } else {
-    renderLegacy(doc, targetingData.adId);
-  }
-}
-
-/**
- * Calls prebid.js renderAd function to render ad
- * @param {Object} doc Document
- * @param {string} adId Id of creative to render
- */
-export function renderLegacy(doc, adId) {
-  let found = false;
-  let w = window;
-  for (let i = 0; i < 10; i++) {
-    w = w.parent;
-    if (w.$$PREBID_GLOBAL$$) {
-      try {
-        w.$$PREBID_GLOBAL$$.renderAd(doc, adId);
-        found = true;
-        break;
-      } catch (e) {
-        continue;
-      }
-    }
-  }
-  if (!found) {
-    console.error("Unable to locate $$PREBID_GLOBAL$$.renderAd function!");
+    renderCrossDomain(window, adId, adServerDomain, pubUrl);
   }
 }
 

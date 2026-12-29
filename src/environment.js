@@ -52,27 +52,59 @@ export function canInspectWindow(win) {
   }
 }
 
-/**
- * Returns true if we can find the prebid global object (eg pbjs) as we
- * climb the accessible windows.  Return false if it's not found.
- * @returns {boolean}
- */
-export function canLocatePrebid(win) {
-  let result = false;
-  let currentWindow = win;
-
-  while (!result) {
-    try {
-      if (currentWindow.$$PREBID_GLOBAL$$) {
-        result = true;
-        break;
-      }
-    } catch (e) { }
-    if (currentWindow === window.top) break;
-
-    currentWindow = currentWindow.parent;
+// An ancestor can be cross-origin, or a registered property can have a throwing getter.
+function readGlobal(win, name) {
+  try {
+    return win[name];
+  } catch (e) {
+    return undefined;
   }
-  return result;
+}
+
+/**
+ * Find a directly accessible banner renderer. Prebid.js registers its global
+ * names in _pbjsGlobals, but only the bid owner should receive renderAd.
+ * Return undefined to use the existing messaging path.
+ */
+export function findPrebid(win, adId) {
+  const instances = [];
+  let configured;
+  for (let frame = win.parent; frame; frame = frame.parent) {
+    const names = readGlobal(frame, '_pbjsGlobals');
+    const add = (name) => {
+      if (typeof name !== 'string') return;
+      const api = readGlobal(frame, name);
+      if (api && typeof readGlobal(api, 'renderAd') === 'function') {
+        if (!configured && name === '$$PREBID_GLOBAL$$') configured = api;
+        if (instances.indexOf(api) === -1) instances.push(api);
+      }
+    };
+    add('$$PREBID_GLOBAL$$');
+    if (Array.isArray(names)) names.forEach(add);
+    if (frame === win.top || frame === frame.parent) break;
+  }
+
+  // Keep the common single-instance path free of extra bid lookups.
+  if (configured && instances.length === 1) return configured;
+
+  let owner;
+  for (let i = 0; i < instances.length; i++) {
+    const api = instances[i];
+    let bid;
+    try {
+      // Prebid.js 11.6+. Omit markAsUsed so only renderAd records the win.
+      if (typeof api.getBidResponseByAdId === 'function') bid = api.getBidResponseByAdId(adId);
+    } catch (e) {
+      continue;
+    }
+    if (bid && bid.adId === adId) {
+      if (owner) throw new Error('Multiple Prebid instances own ad ' + adId);
+      owner = api;
+    }
+  }
+  if (owner) return owner;
+  // Older builds have no lookup API. Preserve their configured global.
+  if (configured && typeof readGlobal(configured, 'getBidResponseByAdId') !== 'function') return configured;
 }
 
 /**
