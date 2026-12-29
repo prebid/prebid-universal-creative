@@ -1,4 +1,4 @@
-import { renderCrossDomain, renderLegacy } from 'src/renderingManager';
+import { renderCrossDomain, renderBannerOrDisplayAd } from 'src/renderingManager';
 import * as utils from 'src/utils';
 import * as domHelper from 'src/domHelper';
 import * as dynamic from 'src/dynamicRenderer.js';
@@ -200,16 +200,46 @@ describe('renderingManager', function() {
     });
   });
 
-  describe('legacy creative', function() {
-    it('should render legacy creative', function() {
-      const mockWin = merge(mocks.createFakeWindow('http://example.com'), renderingMocks().getWindowObject());
-      let ucTagData = {
-        adId: '123'
-      };
-      window.parent = mockWin;
+  describe('banner instance selection', function() {
+    const data = {adId: '123', pubUrl: 'https://publisher.example'};
+    let parent;
+    let descriptor;
+    let configured;
+    let custom;
 
-      renderLegacy(mockWin.document, ucTagData.adId);
-      expect(mockWin.parent.$$PREBID_GLOBAL$$.renderAd.callCount).to.equal(1);
+    beforeEach(function() {
+      descriptor = Object.getOwnPropertyDescriptor(window, 'parent');
+      configured = {renderAd: sinon.spy(), getBidResponseByAdId: sinon.stub().returns(null)};
+      custom = {renderAd: sinon.spy(), getBidResponseByAdId: sinon.stub().returns({adId: data.adId})};
+      parent = {
+        parent: window.top,
+        $$PREBID_GLOBAL$$: configured,
+        custom,
+        _pbjsGlobals: ['$$PREBID_GLOBAL$$', 'custom']
+      };
+      Object.defineProperty(window, 'parent', {configurable: true, value: parent});
+    });
+
+    afterEach(function() {
+      if (descriptor) {
+        Object.defineProperty(window, 'parent', descriptor);
+      } else {
+        delete window.parent;
+      }
+    });
+
+    it('renders through the registered bid owner, not the first global', function() {
+      renderBannerOrDisplayAd(document, data);
+      sinon.assert.calledOnceWithExactly(custom.getBidResponseByAdId, '123');
+      sinon.assert.calledOnceWithExactly(custom.renderAd, document, '123');
+      sinon.assert.notCalled(configured.renderAd);
+    });
+
+    it('keeps direct rendering for older builds without a registry or lookup API', function() {
+      delete parent._pbjsGlobals;
+      delete configured.getBidResponseByAdId;
+      renderBannerOrDisplayAd(document, data);
+      sinon.assert.calledOnceWithExactly(configured.renderAd, document, '123');
     });
   });
 });
