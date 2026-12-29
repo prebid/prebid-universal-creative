@@ -5,11 +5,12 @@ export const AD_RENDER_FAILED = 'adRenderFailed';
 
 export function prebidMessenger(publisherURL, win = window) {
     const prebidDomain = (() => {
-        if (publisherURL == null) {
+        if (publisherURL == null || publisherURL === 'null') {
             return null;
         }
         const parsedUrl = parseUrl(publisherURL);
-        return parsedUrl.protocol + '://' + parsedUrl.host;
+        // A blob URL has no host of its own, but can carry its creator's origin.
+        return parsedUrl.origin || (parsedUrl.protocol + '://' + parsedUrl.host);
     })();
 
     function isPrebidWindow(win) {
@@ -25,6 +26,9 @@ export function prebidMessenger(publisherURL, win = window) {
     return function sendMessage(message, onResponse) {
         if (prebidDomain == null) {
             throw new Error('Missing pubUrl')
+        }
+        if (!/^https?:\/\//.test(prebidDomain)) {
+            throw new Error('pubUrl must identify the HTTP(S) origin of the window running Prebid.js');
         }
         message = JSON.stringify(message);
         let messagePort;

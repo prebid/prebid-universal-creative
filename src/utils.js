@@ -216,6 +216,7 @@ export function parseUrl(url) {
 
   return {
     href: parsed.href,
+    origin: parsed.origin,
     protocol: (parsed.protocol || '').replace(/:$/, ''),
     hostname: parsed.hostname,
     port: +parsed.port,
