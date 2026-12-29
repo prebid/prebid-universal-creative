@@ -332,6 +332,18 @@ describe("AUCTION_PRICE macro in nurl and burl", function () {
       expect(writeHtmlSpy.args[0][0]).to.contain('<img src="https://ssp.example/win?p=1.5">');
     });
 
+    it("should replace the macro when encodeURI is applied to the whole nurl", function () {
+      const nurl = encodeURI("https://ssp.example/win?p=${AUCTION_PRICE}");
+      render({ adm: "ad", nurl, price: 1.5 });
+      expect(writeHtmlSpy.args[0][0]).to.contain('<img src="https://ssp.example/win?p=1.5">');
+    });
+
+    it("should replace the macro when encodeURI is applied to the whole burl", function () {
+      const burl = encodeURI("https://ssp.example/bill?p=${AUCTION_PRICE}");
+      render({ adm: "ad", burl, price: 1.5 });
+      sinon.assert.calledWith(triggerPixelStub, "https://ssp.example/bill?p=1.5");
+    });
+
     it("should replace the macro in burl on AMP", function () {
       render({ adm: "ad", burl: "https://ssp.example/bill?p=${AUCTION_PRICE}", price: 2 });
       sinon.assert.calledWith(triggerPixelStub, "https://ssp.example/bill?p=2");

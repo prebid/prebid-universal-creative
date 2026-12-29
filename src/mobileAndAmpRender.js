@@ -5,7 +5,8 @@ import { writeAdHtml } from './postscribeRender';
 
 const DEFAULT_CACHE_HOST = 'prebid.adnxs.com';
 const DEFAULT_CACHE_PATH = '/pbc/v1/cache';
-const AUCTION_PRICE_MACRO = /\$\{AUCTION_PRICE\}|%24%7[Bb]AUCTION_PRICE%7[Dd]/g;
+// encodeURI preserves the dollar sign, while encodeURIComponent encodes it as %24.
+const AUCTION_PRICE_MACRO = /\$\{AUCTION_PRICE\}|(?:\$|%24)%7[Bb]AUCTION_PRICE%7[Dd]/g;
 
 /**
  * Render mobile or amp ad
@@ -160,7 +161,7 @@ function responseCallback(isMobileApp, hbPb) {
 };
 
 /**
- * Replace every ${AUCTION_PRICE} macro, literal or URL-encoded (%24%7BAUCTION_PRICE%7D), with the auction price.
+ * Replace every ${AUCTION_PRICE} macro, literal or URL-encoded, with the auction price.
  * From OpenRTB spec 2.5: If the source value is an optional parameter that was not specified, the macro will simply be removed (i.e., replaced with a zero-length string).
  * @param {string} str ad markup or URL
  * @param {string|number} auctionPrice price of the winning bid
