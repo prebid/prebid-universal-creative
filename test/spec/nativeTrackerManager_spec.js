@@ -324,10 +324,10 @@ describe('nativeTrackerManager', function () {
       });
 
       it('should compare the URLs that the browser would load', function () {
-        const url = jsTrackerUrl('same') + '//?a=1&b=2';
+        const url = jsTrackerUrl('same') + '//?a=1&b=2&copy'; // without escaping, `&copy` is a character reference
         startTrackers({
           eventtrackers: [jsEventTracker(url)],
-          jstracker: `<script src=" ${url.replace('data:', 'DATA:').replace('&', '&amp;')} "></script>`
+          jstracker: `<script src=" ${url.replace('data:', 'DATA:').replace(/&/g, '&amp;')} "></script>`
         });
 
         return expectScripts('same');
