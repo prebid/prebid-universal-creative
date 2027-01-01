@@ -1,6 +1,6 @@
 {
     "name": "prebid-universal-creative",
-    "version": "1.18.0-pre",
+    "version": "1.19.0-pre",
     "description": "Universal creative for Prebid apps",
     "main": "dist/creative.js",
     "scripts": {
@@ -41,7 +41,6 @@
         "gulp-connect": "^5.7.0",
         "gulp-eslint": "^6.0.0",
         "gulp-header": "^2.0.1",
-        "gulp-inject": "^5.0.2",
         "gulp-rename": "^1.2.2",
         "gulp-replace": "^0.6.1",
         "gulp-uglify": "^3.0.0",
@@ -59,11 +58,11 @@
         "karma-spec-reporter": "^0.0.31",
         "karma-webpack": "^5.0.1",
         "lodash": "^4.17.14",
-        "mocha": "^11.7.6",
+        "mocha": "^12.0.3",
         "opn": "^6.0.0",
         "sinon": "^22.0.0",
         "string-replace-loader": "^3.3.0",
-        "webdriverio": "^9.10.0",
+        "webdriverio": "^10.2.0",
         "webpack": "^5.107.2",
         "webpack-stream": "^7.0.0",
         "yargs": "^11.0.0"
