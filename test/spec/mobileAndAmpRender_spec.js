@@ -93,6 +93,50 @@ describe("renderingManager", function () {
       );
     });
 
+    describe("wrapper dimensions", function () {
+      const render = (response) => {
+        renderAmpOrMobileAd({ env: "mobile-app", cacheHost: "example.com", cachePath: "/path", uuid: "123", size: "300x250" });
+        requestCallbacks[0](JSON.stringify(Object.assign({ crid: 123, adm: "ad-markup" }, response)));
+        const markup = writeHtmlSpy.args[0][0];
+        return markup.match(/_inner" style="([^"]*)"/)[1];
+      };
+
+      it("sets both dimensions when supplied (control)", function () {
+        const style = render({ w: 300, h: 250 });
+        expect(style).to.contain("width:300px");
+        expect(style).to.contain("height:250px");
+      });
+
+      it("accepts width/height keys", function () {
+        const style = render({ width: 300, height: 250 });
+        expect(style).to.contain("width:300px");
+        expect(style).to.contain("height:250px");
+      });
+
+      it("omits width when missing", function () {
+        const style = render({ h: 250 });
+        expect(style).to.not.match(/(^|[^-])width:/);
+        expect(style).to.contain("height:250px");
+      });
+
+      it("omits height when missing", function () {
+        const style = render({ w: 300 });
+        expect(style).to.contain("width:300px");
+        expect(style).to.not.match(/(^|[^-])height:/);
+      });
+
+      it("omits both when missing or invalid", function () {
+        [{}, { w: "abc", h: "x" }, { w: 0, h: -5 }].forEach((resp) => {
+          writeHtmlSpy.resetHistory();
+          requestCallbacks = [];
+          const style = render(resp);
+          expect(style).to.not.match(/(^|[^-])(width|height):/);
+          expect(style).to.not.contain("NaN");
+          expect(style).to.not.contain("undefined");
+        });
+      });
+    });
+
   //   it('should catch errors from creative', function (done) {
   //     window.addEventListener('error', e => {
   //       done(e.error);
