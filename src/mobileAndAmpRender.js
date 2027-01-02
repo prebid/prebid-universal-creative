@@ -179,14 +179,20 @@ function parseResponse(response) {
 /**
  * Wrap mobile app creative in div
  * @param {string} ad html for creative
- * @param {Number} width width of creative
- * @param {Number} height height of creative
+ * @param {Number} [width] width of creative; omitted from CSS when missing or invalid
+ * @param {Number} [height] height of creative; omitted from CSS when missing or invalid
  * @returns {string} creative markup
  */
 function constructMarkup(ad, width, height) {
   let id = getUUID();
+  const dims = [['width', width], ['height', height]]
+    .map(([prop, val]) => {
+      const n = parseInt(val, 10);
+      return n > 0 ? `${prop}:${n}px; ` : '';
+    })
+    .join('');
   return `<div id="${id}" style="border-style: none; position: absolute; width:100%; height:100%;">
-      <div id="${id}_inner" style="margin: 0 auto; width:${width}px; height:${height}px; position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);">${ad}</div>
+      <div id="${id}_inner" style="margin: 0 auto; ${dims}position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);">${ad}</div>
       </div>`;
 }
 
